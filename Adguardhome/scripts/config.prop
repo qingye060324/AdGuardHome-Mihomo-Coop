@@ -1,0 +1,7 @@
+# AdGuardHome 与 Mihomo (Surfing) 协同配置
+# AdGuardHome DNS 监听端口（作为 Mihomo 国内 DNS 上游及 Surfing 关闭时的兜底 DNS）
+redir_port=5391
+web_port=3000
+
+# 是否在 Surfing 关闭时自动由 AdGuardHome 接管系统 53 端口
+fallback_hijack=true

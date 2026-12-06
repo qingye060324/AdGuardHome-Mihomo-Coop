@@ -1,0 +1,19 @@
+# Packaged archives & vendor binaries
+dist/
+vendor/
+*.zip
+*.tar.gz
+
+# AdGuardHome runtime binary & large downloaded filter caches
+Adguardhome/bin/AdGuardHome
+Adguardhome/bin/data/filters/*.txt
+Adguardhome/bin/data/userfilters/
+Adguardhome/bin/data/sessions.db
+Adguardhome/bin/data/stats.db*
+Adguardhome/bin/data/querylog.json*
+
+# Logs & OS junk
+*.log
+__pycache__/
+.DS_Store
+Thumbs.db
