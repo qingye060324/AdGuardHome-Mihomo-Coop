@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AdGuardHome Mihomo-Coop</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --bd:#272c38; --fg:#e8ecf3; --mut:#94a0b8; --acc:#4f8cff; --ok:#22c55e; --warn:#f59e0b; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f6fa; --card:#ffffff; --bd:#e2e8f0; --fg:#0f172a; --mut:#64748b; --acc:#2563eb; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:14px 16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--mut); font-weight:600; }
+  .sub { font-size:12px; color:var(--mut); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px; }
+  .kv { background:var(--bg); padding:8px 10px; border-radius:10px; }
+  .kv b { display:block; font-size:11px; color:var(--mut); margin-bottom:2px; }
+  .seg { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .seg2 { grid-template-columns:repeat(2,1fr); }
+  button { border:1px solid var(--bd); background:var(--bg); color:var(--fg); padding:10px 8px; border-radius:10px; font-size:13px; font-weight:600; cursor:pointer; }
+  button.active { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button.pri { width:100%; background:var(--acc); border-color:var(--acc); color:#fff; }
+  .row { display:flex; gap:8px; }
+  .row button { flex:1; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); }
+  #toast { font-size:12px; color:var(--mut); min-height:18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>AdGuardHome Mihomo-Coop</h1>
+    <div class="sub">DNS 去广告 + 纯 IPv4 控制面板</div>
+  </div>
+
+  <div class="card">
+    <h2>运行状态</h2>
+    <div class="grid" id="statusGrid">
+      <div class="kv"><b>AdGuardHome</b><span id="s_agh">加载中...</span></div>
+      <div class="kv"><b>Surfing (Mihomo)</b><span id="s_surf">加载中...</span></div>
+      <div class="kv"><b>WLAN IPv6 地址</b><span id="s_wv6">-</span></div>
+      <div class="kv"><b>IMS 豁免网卡</b><span id="s_ims">-</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>IPv6 专项策略</h2>
+    <div class="seg" id="v6Seg">
+      <button data-v="off" onclick="setV6('off')">彻底关闭<br><span class="sub" style="color:inherit;opacity:.8">去RA+禁AAAA</span></button>
+      <button data-v="block" onclick="setV6('block')">仅阻断出站<br><span class="sub" style="color:inherit;opacity:.8">保留地址回退</span></button>
+      <button data-v="on" onclick="setV6('on')">恢复双栈<br><span class="sub" style="color:inherit;opacity:.8">原生IPv6</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Mihomo DNS 模式</h2>
+    <div class="seg seg2" id="dnsSeg">
+      <button data-v="redir-host" onclick="setDns('redir-host')">redir-host (推荐)<br><span class="sub" style="color:inherit;opacity:.8">兼容应用黑名单绕过</span></button>
+      <button data-v="fake-ip" onclick="setDns('fake-ip')">fake-ip<br><span class="sub" style="color:inherit;opacity:.8">极速映射</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button onclick="runCmd('/data/adb/agh/scripts/agh.sh mrs', '已同步 .mrs 规则集')">同步规则到 Mihomo</button>
+      <button onclick="runCmd('/data/adb/agh/scripts/agh.sh apply', '已重新应用防火墙与协同配置')">立即修复规则</button>
+    </div>
+    <div style="height:8px"></div>
+    <button class="pri" onclick="openPanel()">打开 AdGuardHome 面板 (127.0.0.1:<span id="wport">3000</span>)</button>
+  </div>
+
+  <div id="toast"></div>
+</div>
+
+<script>
+const CTL = "/data/adb/agh/scripts/agh.sh";
+let webPort = "3000";
+
+function ksuExec(cmd) {
+  return new Promise((resolve) => {
+    if (typeof ksu === "undefined" || typeof ksu.exec !== "function") {
+      resolve({ errno: 1, stdout: "", stderr: "请在 KernelSU / SukiSU 管理器内打开" });
+      return;
+    }
+    const cb = "cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+    window[cb] = (errno, stdout, stderr) => {
+      delete window[cb];
+      resolve({ errno, stdout: stdout || "", stderr: stderr || "" });
+    };
+    try { ksu.exec(cmd, "{}", cb); } catch (e) { delete window[cb]; resolve({ errno: 1, stdout: "", stderr: String(e) }); }
+  });
+}
+
+function toast(msg) { document.getElementById("toast").textContent = msg; }
+
+async function refresh() {
+  const r = await ksuExec(CTL + " status");
+  if (r.errno !== 0) { toast(r.stderr || "读取状态失败"); return; }
+  const kv = {};
+  r.stdout.trim().split(/\r?\n/).forEach(l => {
+    const i = l.indexOf("=");
+    if (i > 0) kv[l.slice(0, i)] = l.slice(i + 1);
+  });
+  webPort = kv.web_port || "3000";
+  document.getElementById("wport").textContent = webPort;
+  document.getElementById("s_agh").innerHTML = kv.agh_running === "true"
+    ? '<span class="ok">运行中</span> (:' + (kv.dns_port || 5391) + ')'
+    : '<span class="warn">未运行</span>';
+  document.getElementById("s_surf").innerHTML = kv.surfing_running === "true"
+    ? '<span class="ok">协同中</span>'
+    : '<span class="warn">已关闭 (AGH兜底' + (kv.fallback_active === "true" ? "✓" : "×") + ')</span>';
+  document.getElementById("s_wv6").textContent = (kv.wlan0_global_v6 || "0") + " 个全局地址";
+  document.getElementById("s_ims").textContent = kv.ims_ifaces || "none";
+  document.querySelectorAll("#v6Seg button").forEach(b => b.classList.toggle("active", b.dataset.v === kv.ipv6_mode));
+  document.querySelectorAll("#dnsSeg button").forEach(b => b.classList.toggle("active", b.dataset.v === kv.dns_mode));
+}
+
+async function setV6(m) { await runCmd(CTL + " ipv6 " + m, "IPv6 模式已切换为 " + m); }
+async function setDns(m) { await runCmd(CTL + " dnsmode " + m, "DNS 模式已切换为 " + m); }
+
+async function runCmd(cmd, okMsg) {
+  toast("执行中...");
+  const r = await ksuExec(cmd);
+  toast(r.errno === 0 ? okMsg : ("失败: " + (r.stderr || r.stdout)));
+  await refresh();
+}
+
+function openPanel() {
+  ksuExec('am start -a android.intent.action.VIEW -d "http://127.0.0.1:' + webPort + '"');
+}
+
+refresh();
+</script>
+</body>
+</html>

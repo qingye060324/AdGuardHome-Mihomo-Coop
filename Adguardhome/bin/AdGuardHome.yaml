@@ -31,9 +31,7 @@ dns:
   refuse_any: true
   upstream_dns:
     - https://223.5.5.5/dns-query
-    - https://223.6.6.6/dns-query
     - https://1.12.12.12/dns-query
-    - https://120.53.53.53/dns-query
   upstream_dns_file: ""
   bootstrap_dns:
     - 223.5.5.5
@@ -43,7 +41,7 @@ dns:
     - 223.6.6.6
     - 119.28.28.28
     - 180.184.2.2
-  upstream_mode: parallel
+  upstream_mode: load_balance
   fastest_timeout: 1s
   allowed_clients: []
   disallowed_clients: []
