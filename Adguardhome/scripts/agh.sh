@@ -34,6 +34,7 @@ log_msg() {
 agh_pid() {
     local p c
     for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
         c=
         IFS= read -r c < "$p/cmdline" 2>/dev/null
         case "$c" in "$BIN"*) echo "${p#/proc/}"; return 0 ;; esac
@@ -189,6 +190,24 @@ sync_ipv6_rules() {
         printf '%s' "$sig" > /dev/.agh_v6_sig
     fi
     ip6tables -w 2 -t filter -C OUTPUT -j AGH_V6_OUT 2>/dev/null || ip6tables -w 2 -t filter -I OUTPUT 1 -j AGH_V6_OUT
+
+    # 兼容 Surfing v7.10+ IPV6_DISABLE：补充 VoLTE/VoNR IMS 免死金牌
+    if ip6tables -w 2 -t filter -S IPV6_DISABLE >/dev/null 2>&1; then
+        for iface in $ims_ifaces; do
+            ip6tables -w 2 -t filter -C IPV6_DISABLE -o "$iface" -j RETURN 2>/dev/null || \
+                ip6tables -w 2 -t filter -I IPV6_DISABLE 1 -o "$iface" -j RETURN 2>/dev/null
+        done
+        [ -n "$ims_uid" ] && {
+            ip6tables -w 2 -t filter -C IPV6_DISABLE -m owner --uid-owner "$ims_uid" -j RETURN 2>/dev/null || \
+                ip6tables -w 2 -t filter -I IPV6_DISABLE 1 -m owner --uid-owner "$ims_uid" -j RETURN 2>/dev/null
+        }
+        ip6tables -w 2 -t filter -C IPV6_DISABLE -p ipv6-icmp -j RETURN 2>/dev/null || \
+            ip6tables -w 2 -t filter -I IPV6_DISABLE 1 -p ipv6-icmp -j RETURN 2>/dev/null
+        ip6tables -w 2 -t filter -C IPV6_DISABLE -d fe80::/10 -j RETURN 2>/dev/null || \
+            ip6tables -w 2 -t filter -I IPV6_DISABLE 1 -d fe80::/10 -j RETURN 2>/dev/null
+        ip6tables -w 2 -t filter -C IPV6_DISABLE -o lo -j RETURN 2>/dev/null || \
+            ip6tables -w 2 -t filter -I IPV6_DISABLE 1 -o lo -j RETURN 2>/dev/null
+    fi
 }
 
 sync_v4_rules() {
@@ -210,17 +229,21 @@ sync_v4_rules() {
             while iptables -w 2 -t nat -D OUTPUT -j ADGUARD 2>/dev/null; do :; done
             iptables -w 2 -t nat -F ADGUARD 2>/dev/null
         fi
-        local cport="1053" p
+        local cport="1053" p pos
         [ -r "$SURF_BOX_CFG" ] && p=$(awk -F'"' '/^clash_dns_port=/{print $2; exit}' "$SURF_BOX_CFG" 2>/dev/null) && [ -n "$p" ] && cport="$p"
         for tbl in mangle nat; do
             iptables -w 2 -t "$tbl" -nL BOX_LOCAL >/dev/null 2>&1 && {
-                iptables -w 2 -t "$tbl" -C BOX_LOCAL -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null || \
-                    iptables -w 2 -t "$tbl" -I BOX_LOCAL 1 -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null
+                if ! iptables -w 2 -t "$tbl" -C BOX_LOCAL -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null; then
+                    pos=1; iptables -w 2 -t "$tbl" -S BOX_LOCAL 2>/dev/null | sed -n '2p' | grep -q 'SURF_GATE_' && pos=2
+                    iptables -w 2 -t "$tbl" -I BOX_LOCAL "$pos" -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null
+                fi
             }
         done
         iptables -w 2 -t nat -nL CLASH_DNS_LOCAL >/dev/null 2>&1 && {
-            iptables -w 2 -t nat -C CLASH_DNS_LOCAL -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null || \
-                iptables -w 2 -t nat -I CLASH_DNS_LOCAL 1 -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null
+            if ! iptables -w 2 -t nat -C CLASH_DNS_LOCAL -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null; then
+                pos=1; iptables -w 2 -t nat -S CLASH_DNS_LOCAL 2>/dev/null | sed -n '2p' | grep -q 'SURF_GATE_' && pos=2
+                iptables -w 2 -t nat -I CLASH_DNS_LOCAL "$pos" -m owner --uid-owner 0 --gid-owner 9000 -j RETURN 2>/dev/null
+            fi
             iptables -w 2 -t nat -C CLASH_DNS_LOCAL -p tcp --dport 53 -j REDIRECT --to-ports "$cport" 2>/dev/null || \
                 iptables -w 2 -t nat -A CLASH_DNS_LOCAL -p tcp --dport 53 -j REDIRECT --to-ports "$cport" 2>/dev/null
         }
@@ -305,8 +328,8 @@ compile_mrs() {
 
 patch_surfing() {
     load_cfg
-    # 1. 修补 box.iptables（幂等，自动移除旧版 AGH_WIFI_IPV6_GUARD 并植入 AGH_COOP_V2）
-    if [ -f "$SURF_IPT" ] && ! grep -q "AGH_COOP_V2" "$SURF_IPT" 2>/dev/null; then
+    # 1. 修补 box.iptables（幂等，自动移除旧版并植入 AGH_COOP_V3）
+    if [ -f "$SURF_IPT" ] && ! grep -q "AGH_COOP_V3" "$SURF_IPT" 2>/dev/null; then
         local tmp_ipt="/data/local/tmp/agh_ipt.$$"
         local has_tmp=0
         grep -q 'mkdir -p "/dev/tmp"' "$SURF_IPT" 2>/dev/null && has_tmp=1
@@ -314,16 +337,19 @@ patch_surfing() {
         BEGIN { in_dis6=0; br=0; skip_wifi=0; skip_ims=0 }
         /^[[:space:]]*# AGH_WIFI_IPV6_GUARD:/ { skip_wifi=1; next }
         skip_wifi { if ($0 ~ /^[[:space:]]*esac[[:space:]]*$/) skip_wifi=0; next }
-        /^[[:space:]]*# AGH_IMS_GUARD:/ { skip_ims=5; next }
+        /^[[:space:]]*# AGH_IMS_GUARD:/ { skip_ims=4; next }
+        /^[[:space:]]*# AGH_COOP_V[23]:/ { skip_ims=3; next }
         skip_ims > 0 { skip_ims--; next }
-        /--gid-owner 9000 -j RETURN/ || /-t nat -A CLASH_DNS_.*-p tcp --dport 53/ { next }
+        /--gid-owner 9000 -j RETURN/ || /-A CLASH_DNS_(EXTERNAL|LOCAL) -p tcp --dport 53/ { next }
         /^disable_ipv6\(\)/ { in_dis6=1; br=0 }
         {
             if (in_dis6) { for (i=1; i<=length($0); i++) { c=substr($0,i,1); if(c=="{") br++; else if(c=="}") br-- } }
             if (!has_tmp && /^case "\$1" in/) { print "mkdir -p \"/dev/tmp\" 2>/dev/null"; has_tmp=1 }
+            if (index($0, "printf \x27%s\\n\x27 \"-I OUTPUT -j BOX_LOCAL\" >> \"$mfile\"") > 0)
+                print "  printf \x27%s\\n\x27 \"-I BOX_LOCAL 1 -m owner --uid-owner 0 --gid-owner 9000 -j RETURN\" >> \"$mfile\""
             print $0
             if (in_dis6 && index($0, "if echo \"$name\" | grep -qE \"${pattern}\"; then") > 0) {
-                print "        # AGH_COOP_V2: 纯 IPv6 网卡（如 VoLTE/VoNR IMS rmnet_data*）保留 IPv6"
+                print "        # AGH_COOP_V3: 纯 IPv6 网卡（如 VoLTE/VoNR IMS rmnet_data*）保留 IPv6"
                 print "        if echo \"$name\" | grep -qE \"^rmnet\"; then"
                 print "            ip -4 addr show \"$name\" 2>/dev/null | grep -q \"inet \" || continue"
                 print "        fi"
@@ -338,14 +364,22 @@ patch_surfing() {
                 index($0, "-t nat -A CLASH_DNS_LOCAL -p udp --dport 53 -j REDIRECT --to-ports \"${clash_dns_port}\"") > 0) {
                 t=$0; sub(/-p udp/, "-p tcp", t); print t
             }
+            if (index($0, "printf \x27%s\\n\x27 \"-I CLASH_DNS_LOCAL 1 -m owner --uid-owner ${box_user} --gid-owner ${box_group} -j RETURN\" >> \"$nfile\"") > 0)
+                print "        printf \x27%s\\n\x27 \"-I CLASH_DNS_LOCAL 1 -m owner --uid-owner 0 --gid-owner 9000 -j RETURN\" >> \"$nfile\""
+            if (index($0, "printf \x27%s\\n\x27 \"-I CLASH_DNS_LOCAL 1 -m owner --uid-owner ${box_user} --gid-owner ${box_group} -j RETURN\" >> \"$mfile\"") > 0)
+                print "        printf \x27%s\\n\x27 \"-I CLASH_DNS_LOCAL 1 -m owner --uid-owner 0 --gid-owner 9000 -j RETURN\" >> \"$mfile\""
+            if (index($0, "printf \x27%s\\n\x27 \"-A CLASH_DNS_EXTERNAL -p udp --dport 53 -j REDIRECT --to-ports ${clash_dns_port}\" >> \"$nfile\"") > 0 || \
+                index($0, "printf \x27%s\\n\x27 \"-A CLASH_DNS_LOCAL -p udp --dport 53 -j REDIRECT --to-ports ${clash_dns_port}\" >> \"$nfile\"") > 0) {
+                t=$0; sub(/-p udp/, "-p tcp", t); print t
+            }
             if (in_dis6 && br <= 0 && /\}/) in_dis6=0
         }' "$SURF_IPT" > "$tmp_ipt"
-        if grep -q "AGH_COOP_V2" "$tmp_ipt" && /system/bin/sh -n "$tmp_ipt" >/dev/null 2>&1; then
+        if grep -q "AGH_COOP_V3" "$tmp_ipt" && /system/bin/sh -n "$tmp_ipt" >/dev/null 2>&1; then
             mkdir -p "$AGH_DIR/backup"
             cp -af "$SURF_IPT" "$AGH_DIR/backup/box.iptables.pre_patch" 2>/dev/null
             mv -f "$tmp_ipt" "$SURF_IPT"
             chown root:net_admin "$SURF_IPT" 2>/dev/null; chmod 711 "$SURF_IPT" 2>/dev/null
-            log_msg "已自动修补 box.iptables (AGH_COOP_V2)"
+            log_msg "已自动修补 box.iptables (AGH_COOP_V3)"
         else
             rm -f "$tmp_ipt"
             log_msg "box.iptables 修补校验失败，已跳过"
