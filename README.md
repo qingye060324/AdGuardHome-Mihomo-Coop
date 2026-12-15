@@ -17,8 +17,9 @@
    - 无论选择 `off` 还是 `block`，均**动态识别并豁免**运营商纯 IPv6 **VoLTE / VoNR IMS**（UID `1001`、`org.codeaurora.ims` 及无 IPv4 的 `rmnet_data*` 接口），不影响通话和短信。
 3. **代码精简与事件驱动低功耗**
    - 将原版及 V1 的 6 个分散脚本（1,119 行）合并为单个统一控制器 `scripts/agh.sh` + 轻量化脚本，核心控制采用 `inotifyd` 事件驱动（监听 `/data/misc/net/rt_tables`、`clash.pid`、`box.iptables`、`config.yaml`）配合 60 秒轻量巡检，告别高频轮询与 `crash.log` 膨胀。
-4. **抗 Surfing 更新自动自愈**
-   - 每次开机或检测到 Surfing 更新覆写了 `box.iptables` / `config.yaml`，自动重打 `AGH_COOP_V2` 协同补丁（修改前备份至 `/data/adb/agh/backup/`，经 `/system/bin/sh -n` 与 `clash -t` 校验通过后才生效）。
+4. **抗 Surfing 更新自动自愈（兼容 Surfing `v7.10.0+`）**
+   - 每次开机或检测到 Surfing 更新覆写了 `box.iptables` / `config.yaml`，自动重打 `AGH_COOP_V3` 协同补丁（同时兼容 `v7.10.0+` 的 `iptables-restore` 批量快速路径 `start_tproxy_restore` 与旧版逐条路径；修改前备份至 `/data/adb/agh/backup/`，经 `/system/bin/sh -n` 与 `clash -t` 校验通过后才生效）。
+   - 运行时 `sync_v4_rules()` 注入 `GID 9000` 时保留 `SURF_GATE_ON` / `SURF_GATE_OFF` 在规则第 1 位，`sync_ipv6_rules()` 自动为 Surfing `IPV6_DISABLE` 链补齐 VoLTE/VoNR IMS 免死规则。
 
 ---
 
@@ -59,7 +60,7 @@ flowchart TD
     BlackCheck -->|"否"| TPROXY["Mihomo TPROXY (:1536) + sniffer 嗅探分流"]
 
     WifiRA["Wi-Fi 路由器畸形 IPv6 RA / DHCPv6"] -->|"ipv6_mode=off: AGH_V6_IN"| DropRA["内核 INPUT 直接 DROP"]
-    IMS["VoLTE / VoNR IMS\n(UID 1001 / org.codeaurora.ims / 纯 IPv6 rmnet_data*)"] -->|"AGH_V6_OUT 与 AGH_COOP_V2 放行"| IMSOut["保留原生 IPv6 链路"]
+    IMS["VoLTE / VoNR IMS\n(UID 1001 / org.codeaurora.ims / 纯 IPv6 rmnet_data*)"] -->|"AGH_V6_OUT、IPV6_DISABLE 与 AGH_COOP_V3 放行"| IMSOut["保留原生 IPv6 链路"]
     OtherV6["普通应用外网 IPv6 出站"] -->|"AGH_V6_OUT"| V6Reject["REJECT 快速回退 IPv4"]
 ```
 
@@ -68,9 +69,9 @@ flowchart TD
 ## 会对 Surfing 修改什么？（自动备份 + 校验放行）
 
 1. **`/data/adb/box_bll/scripts/box.iptables`**（备份至 `/data/adb/agh/backup/box.iptables.pre_patch`，经 `/system/bin/sh -n` 校验后替换）：
-   - 在 `BOX_LOCAL`（`nat`/`mangle`）及 `CLASH_DNS_LOCAL`（`nat`）中注入 `GID 9000` 放行规则；
+   - 同时在旧版逐条路径与 Surfing `v7.10.0+` 的 `start_tproxy_restore` 批量快速路径中，向 `BOX_LOCAL`（`nat`/`mangle`）及 `CLASH_DNS_LOCAL`（`nat`/`mangle`）注入 `GID 9000` 放行规则（且保留 `SURF_GATE_ON` / `SURF_GATE_OFF` 在链首第 1 位）；
    - 补全 `CLASH_DNS_LOCAL` / `CLASH_DNS_EXTERNAL` 的 TCP 53 重定向；
-   - 在 `disable_ipv6()` 植入 `# AGH_COOP_V2`：对无 IPv4 地址的纯 IPv6 `rmnet*` 网卡跳过关闭，保护 VoLTE/VoNR IMS。
+   - 在 `disable_ipv6()` 植入 `# AGH_COOP_V3`：对无 IPv4 地址的纯 IPv6 `rmnet*` 网卡跳过关闭，并在存在 `IPV6_DISABLE` 链时同步补充 `lo`、`fe80::/10`、`ipv6-icmp`、`org.codeaurora.ims` 与纯 IPv6 `rmnet_data*` 放行规则，保护 VoLTE/VoNR IMS。
 2. **`/data/adb/box_bll/clash/config.yaml`**（仅在缺失 `AGH_Ads_域` 或 `ipv6`/`enhanced-mode` 与配置不一致时触发；备份至 `config.yaml.pre_patch`，经 `clash -t` 校验通过后热重载）：
    - 保留原有 `proxy-providers` 与 `proxy-groups`；
    - 同步 `ipv6` / `dns.ipv6` 与 `enhanced-mode`（默认 `redir-host`）；
