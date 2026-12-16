@@ -120,7 +120,7 @@ sync_ipv6_rules() {
         local d name
         for d in /proc/sys/net/ipv6/conf/*; do
             name="${d##*/}"
-            case "$name" in wlan*|ap*|swlan*|softap*|p2p*)
+            case "$name" in wlan*|ap*|swlan*|softap*|p2p*|rmnet*)
                 echo 0 > "$d/disable_ipv6" 2>/dev/null
                 echo 2 > "$d/accept_ra" 2>/dev/null
                 ndc interface ipv6 "$name" enable >/dev/null 2>&1
@@ -141,14 +141,25 @@ sync_ipv6_rules() {
         local d name
         for d in /proc/sys/net/ipv6/conf/*; do
             name="${d##*/}"
-            case "$name" in wlan*|ap*|swlan*|softap*|p2p*)
-                if ip -6 addr show "$name" scope global 2>/dev/null | grep -q "inet6"; then
-                    echo 0 > "$d/accept_ra" 2>/dev/null
-                    ip -6 addr flush dev "$name" scope global 2>/dev/null
-                    ndc interface ipv6 "$name" disable >/dev/null 2>&1
-                    echo 1 > "$d/disable_ipv6" 2>/dev/null
-                fi
-            ;; esac
+            case "$name" in
+                wlan*|ap*|swlan*|softap*|p2p*)
+                    if ip -6 addr show "$name" scope global 2>/dev/null | grep -q "inet6"; then
+                        echo 0 > "$d/accept_ra" 2>/dev/null
+                        ip -6 addr flush dev "$name" scope global 2>/dev/null
+                        ndc interface ipv6 "$name" disable >/dev/null 2>&1
+                        echo 1 > "$d/disable_ipv6" 2>/dev/null
+                    fi
+                    ;;
+                rmnet*)
+                    if ip -4 addr show "$name" 2>/dev/null | grep -q "inet " && \
+                       ip -6 addr show "$name" scope global 2>/dev/null | grep -q "inet6"; then
+                        echo 0 > "$d/accept_ra" 2>/dev/null
+                        ip -6 addr flush dev "$name" scope global 2>/dev/null
+                        ndc interface ipv6 "$name" disable >/dev/null 2>&1
+                        echo 1 > "$d/disable_ipv6" 2>/dev/null
+                    fi
+                    ;;
+            esac
         done
     else
         del_chain ip6tables filter INPUT AGH_V6_IN
@@ -554,15 +565,23 @@ set_ipv6_mode() {
         status|"") load_cfg; echo "ipv6_mode=$ipv6_mode"; return 0 ;;
         *) echo "Usage: $0 ipv6 [off|block|on|status]"; return 1 ;;
     esac
+    lock_acquire || return 1
     set_prop "ipv6_mode" "$mode"
-    local aaaa="true"
+    local aaaa="true" old_pid w=0
     [ "$mode" = "on" ] && aaaa="false"
     if [ -f "$YAML" ] && grep -q "aaaa_disabled:" "$YAML"; then
         sed -i "s/^\([[:space:]]*aaaa_disabled:\).*/\1 $aaaa/" "$YAML"
-        if [ -n "$(agh_pid)" ]; then
-            kill "$(agh_pid)" 2>/dev/null; sleep 1; start_agh
+        old_pid=$(agh_pid || true)
+        if [ -n "$old_pid" ]; then
+            kill "$old_pid" 2>/dev/null
+            while [ -n "$(agh_pid || true)" ] && [ "$w" -lt 15 ]; do
+                sleep 0.2
+                w=$((w + 1))
+            done
+            start_agh
         fi
     fi
+    lock_release
     apply_all
     log_msg "IPv6 模式已切换为: $mode (aaaa_disabled=$aaaa)"
     echo "ipv6_mode=$mode"
@@ -649,7 +668,7 @@ case "$1" in
             */run:clash.pid)
                 case "$1" in
                     *n*) (sleep 4; apply_all) </dev/null >/dev/null 2>&1 & ;;
-                    *) sleep 0.5; apply_all ;;
+                    *) sleep 0.5; apply_all; (sleep 3.5; apply_all) </dev/null >/dev/null 2>&1 & ;;
                 esac
                 ;;
             *rt_tables:|*/scripts:box.iptables|*/clash:config.yaml)
