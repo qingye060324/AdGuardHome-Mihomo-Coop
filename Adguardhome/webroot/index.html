@@ -2,89 +2,927 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AdGuardHome Mihomo-Coop</title>
 <style>
-  :root { --bg:#0f1115; --card:#181b22; --bd:#272c38; --fg:#e8ecf3; --mut:#94a0b8; --acc:#4f8cff; --ok:#22c55e; --warn:#f59e0b; }
-  @media (prefers-color-scheme: light) {
-    :root { --bg:#f4f6fa; --card:#ffffff; --bd:#e2e8f0; --fg:#0f172a; --mut:#64748b; --acc:#2563eb; }
+  :root {
+    --bg: #0b0e14;
+    --surface: #141923;
+    --surface-2: #1b2230;
+    --surface-hover: #21293a;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --fg: #eef2f7;
+    --fg-2: #9aa7bd;
+    --fg-3: #6c7991;
+    --acc: #10b981;
+    --acc-fg: #34d399;
+    --acc-soft: rgba(16, 185, 129, 0.14);
+    --acc-border: rgba(16, 185, 129, 0.42);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --warn-border: rgba(245, 158, 11, 0.42);
+    --err: #f43f5e;
+    --err-soft: rgba(244, 63, 94, 0.14);
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+    --radius: 18px;
+    --radius-sm: 12px;
   }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:16px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }
-  .wrap { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
-  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:14px 16px; }
-  h1 { font-size:18px; margin:0 0 4px; }
-  h2 { font-size:14px; margin:0 0 10px; color:var(--mut); font-weight:600; }
-  .sub { font-size:12px; color:var(--mut); }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px; }
-  .kv { background:var(--bg); padding:8px 10px; border-radius:10px; }
-  .kv b { display:block; font-size:11px; color:var(--mut); margin-bottom:2px; }
-  .seg { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
-  .seg2 { grid-template-columns:repeat(2,1fr); }
-  button { border:1px solid var(--bd); background:var(--bg); color:var(--fg); padding:10px 8px; border-radius:10px; font-size:13px; font-weight:600; cursor:pointer; }
-  button.active { background:var(--acc); border-color:var(--acc); color:#fff; }
-  button.pri { width:100%; background:var(--acc); border-color:var(--acc); color:#fff; }
-  .row { display:flex; gap:8px; }
-  .row button { flex:1; }
-  .ok { color:var(--ok); } .warn { color:var(--warn); }
-  #toast { font-size:12px; color:var(--mut); min-height:18px; }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --surface-hover: #e8eef6;
+      --border: rgba(15, 23, 42, 0.07);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --fg: #0f172a;
+      --fg-2: #475569;
+      --fg-3: #64748b;
+      --acc: #059669;
+      --acc-fg: #047857;
+      --acc-soft: rgba(5, 150, 105, 0.10);
+      --acc-border: rgba(5, 150, 105, 0.38);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.10);
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --err: #e11d48;
+      --err-soft: rgba(225, 29, 72, 0.10);
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+    }
+  }
+
+  :root[data-theme="light"] {
+    --bg: #f3f6fa;
+    --surface: #ffffff;
+    --surface-2: #f1f5f9;
+    --surface-hover: #e8eef6;
+    --border: rgba(15, 23, 42, 0.07);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --fg: #0f172a;
+    --fg-2: #475569;
+    --fg-3: #64748b;
+    --acc: #059669;
+    --acc-fg: #047857;
+    --acc-soft: rgba(5, 150, 105, 0.10);
+    --acc-border: rgba(5, 150, 105, 0.38);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.10);
+    --warn-border: rgba(217, 119, 6, 0.35);
+    --err: #e11d48;
+    --err-soft: rgba(225, 29, 72, 0.10);
+    --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html {
+    font-size: 16px;
+  }
+
+  body {
+    margin: 0;
+    padding: max(14px, env(safe-area-inset-top)) 14px max(30px, env(safe-area-inset-bottom));
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.4;
+    transition: background-color .2s ease, color .2s ease;
+  }
+
+  .wrap {
+    max-width: 480px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 2px 4px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, var(--acc), #0d9488);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
+  }
+
+  .brand-text {
+    min-width: 0;
+  }
+
+  .brand-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 1.02rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    flex-wrap: wrap;
+  }
+
+  .ver-pill {
+    font-size: 0.65rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--acc-soft);
+    color: var(--acc-fg);
+    border: 1px solid var(--acc-border);
+    letter-spacing: 0.02em;
+  }
+
+  .preview-pill {
+    display: none;
+    font-size: 0.65rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    border: 1px solid var(--warn-border);
+  }
+
+  .brand-sub {
+    font-size: 0.72rem;
+    color: var(--fg-3);
+    margin-top: 1px;
+  }
+
+  .icon-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-2);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: transform .12s ease, background-color .15s ease, color .15s ease;
+    padding: 0;
+  }
+
+  .icon-btn:active { transform: scale(0.93); }
+  .icon-btn.spin svg { animation: spin .75s linear infinite; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Cards */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    box-shadow: var(--shadow);
+  }
+
+  .card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 11px;
+  }
+
+  .card-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--fg);
+    letter-spacing: 0.01em;
+  }
+
+  .card-meta {
+    font-size: 0.7rem;
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Hero status & flow */
+  .hero {
+    background: radial-gradient(120% 100% at 100% 0%, var(--acc-soft) 0%, var(--surface) 58%);
+  }
+
+  .hero.is-fallback {
+    background: radial-gradient(120% 100% at 100% 0%, var(--warn-soft) 0%, var(--surface) 58%);
+  }
+
+  .hero.is-down {
+    background: radial-gradient(120% 100% at 100% 0%, var(--err-soft) 0%, var(--surface) 58%);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: var(--acc-soft);
+    color: var(--acc-fg);
+    border: 1px solid var(--acc-border);
+  }
+
+  .hero.is-fallback .status-pill {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border-color: var(--warn-border);
+  }
+
+  .hero.is-down .status-pill {
+    background: var(--err-soft);
+    color: var(--err);
+    border-color: rgba(244, 63, 94, 0.4);
+  }
+
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+  }
+
+  .hero.is-fallback .pulse-dot { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
+  .hero.is-down .pulse-dot { box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.2); }
+
+  /* Pipeline strip */
+  .pipeline {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 9px 8px;
+    margin-bottom: 10px;
+  }
+
+  .pipe-node {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .pipe-name {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pipe-port {
+    font-size: 0.64rem;
+    color: var(--fg-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pipe-node.is-acc .pipe-name { color: var(--acc-fg); }
+  .pipe-node.is-warn .pipe-name { color: var(--warn); }
+
+  .pipe-arrow {
+    display: flex;
+    align-items: center;
+    color: var(--fg-3);
+    flex-shrink: 0;
+    opacity: 0.75;
+  }
+
+  /* 2x2 Telemetry grid */
+  .tgrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .tcell {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 9px 10px;
+    min-width: 0;
+  }
+
+  .tlabel {
+    font-size: 0.66rem;
+    color: var(--fg-3);
+    font-weight: 600;
+    margin-bottom: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .tlabel span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tval {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+  }
+
+  .tval.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .t-ok { color: var(--acc-fg); }
+  .t-warn { color: var(--warn); }
+  .t-err { color: var(--err); }
+
+  /* IPv6 Radio Card Stack */
+  .radio-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rcard {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease, transform .1s ease;
+  }
+
+  .rcard:active { transform: scale(0.988); }
+
+  .rcard.active {
+    background: var(--acc-soft);
+    border-color: var(--acc-border);
+  }
+
+  .rcard-ico {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--fg-2);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .rcard.active .rcard-ico {
+    background: var(--acc);
+    border-color: var(--acc);
+    color: #fff;
+  }
+
+  .rcard-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .rcard-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .rcard-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--fg);
+  }
+
+  .rec-tag {
+    font-size: 0.62rem;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--acc-soft);
+    color: var(--acc-fg);
+    border: 1px solid var(--acc-border);
+  }
+
+  .rcard-desc {
+    font-size: 0.7rem;
+    color: var(--fg-2);
+    margin-top: 2px;
+  }
+
+  .rdot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid var(--border-strong);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .rcard.active .rdot {
+    border-color: var(--acc);
+  }
+
+  .rcard.active .rdot::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--acc);
+  }
+
+  .callout {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px dashed var(--border-strong);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.69rem;
+    color: var(--fg-2);
+    line-height: 1.45;
+  }
+
+  .callout svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+    color: var(--acc-fg);
+  }
+
+  /* Segmented Control (DNS Mode) */
+  .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 4px;
+    border-radius: 13px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .seg-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-2);
+    padding: 9px 8px;
+    border-radius: 10px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: all .15s ease;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  .seg-btn.active {
+    background: var(--surface);
+    color: var(--acc-fg);
+    border-color: var(--acc-border);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+
+  .seg-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--acc-fg);
+    flex-shrink: 0;
+  }
+
+  .mode-note {
+    margin-top: 9px;
+    font-size: 0.71rem;
+    color: var(--fg-2);
+    padding: 0 2px;
+  }
+
+  /* Action Buttons */
+  .btn-pri {
+    width: 100%;
+    border: none;
+    border-radius: 13px;
+    padding: 12px 14px;
+    background: linear-gradient(135deg, var(--acc), #0d9488);
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.25);
+    transition: transform .12s ease, opacity .15s ease;
+  }
+
+  .btn-pri:active { transform: scale(0.985); }
+
+  .btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .btn-sec {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--fg);
+    border-radius: 12px;
+    padding: 10px 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background-color .15s ease, transform .1s ease;
+  }
+
+  .btn-sec:active { transform: scale(0.97); background: var(--surface-hover); }
+
+  button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  /* Collapsible Logs */
+  .log-box {
+    margin-top: 10px;
+    border-top: 1px solid var(--border);
+    padding-top: 9px;
+  }
+
+  .log-box summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--fg-2);
+    user-select: none;
+  }
+
+  .log-box summary::-webkit-details-marker { display: none; }
+
+  .log-chev {
+    transition: transform .2s ease;
+  }
+
+  .log-box[open] .log-chev {
+    transform: rotate(180deg);
+  }
+
+  .log-pre {
+    margin: 8px 0 0;
+    padding: 9px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--fg-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.65rem;
+    line-height: 1.48;
+    max-height: 170px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* Floating Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    transform: translate(-50%, 16px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 50;
+    max-width: calc(100vw - 28px);
+    padding: 9px 14px;
+    border-radius: 999px;
+    background: rgba(20, 25, 35, 0.92);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-size: 0.76rem;
+    font-weight: 600;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: opacity .2s ease, transform .2s ease;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .toast.ok { border-color: var(--acc-border); }
+  .toast.err { border-color: rgba(244, 63, 94, 0.55); color: #fda4af; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="card">
-    <h1>AdGuardHome Mihomo-Coop</h1>
-    <div class="sub">DNS 去广告 + 纯 IPv4 控制面板</div>
-  </div>
-
-  <div class="card">
-    <h2>运行状态</h2>
-    <div class="grid" id="statusGrid">
-      <div class="kv"><b>AdGuardHome</b><span id="s_agh">加载中...</span></div>
-      <div class="kv"><b>DNS 路由</b><span id="s_route">-</span></div>
-      <div class="kv"><b>WLAN IPv6 地址</b><span id="s_wv6">-</span></div>
-      <div class="kv"><b>IMS 豁免网卡</b><span id="s_ims">-</span></div>
+  <!-- Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title">
+          <span>AdGuardHome</span>
+          <span class="ver-pill">Coop V3</span>
+          <span class="preview-pill" id="previewBadge">预览模式</span>
+        </div>
+        <div class="brand-sub">DNS 去广告 · 纯 IPv4 协同</div>
+      </div>
     </div>
-  </div>
-
-  <div class="card">
-    <h2>IPv6 专项策略（单一归口，仅本模块接管）</h2>
-    <div class="seg" id="v6Seg">
-      <button data-v="off" onclick="setV6('off')">关闭 Wi-Fi RA<br><span class="sub" style="color:inherit;opacity:.8">拦截出站+禁AAAA</span></button>
-      <button data-v="block" onclick="setV6('block')">仅阻断出站<br><span class="sub" style="color:inherit;opacity:.8">保留地址回退</span></button>
-      <button data-v="on" onclick="setV6('on')">恢复双栈<br><span class="sub" style="color:inherit;opacity:.8">原生IPv6</span></button>
+    <div class="icon-actions">
+      <button class="icon-btn" id="btnRefresh" onclick="refresh()" title="刷新状态" aria-label="刷新状态">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="btnTheme" onclick="toggleTheme()" title="切换深浅主题" aria-label="切换深浅主题">
+        <svg id="themeIco" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
     </div>
-    <div class="sub" style="margin-top:8px">提示：蜂窝数据建议在系统「移动网络 → APN → 上网 APN 协议」设为 <b>IPv4</b>（不影响 VoLTE/VoNR IMS），比脚本层强制关闭更稳定。</div>
-  </div>
+  </header>
 
-  <div class="card">
-    <h2>Mihomo DNS 模式</h2>
-    <div class="seg seg2" id="dnsSeg">
-      <button data-v="redir-host" onclick="setDns('redir-host')">redir-host (推荐)<br><span class="sub" style="color:inherit;opacity:.8">兼容应用黑名单绕过</span></button>
-      <button data-v="fake-ip" onclick="setDns('fake-ip')">fake-ip<br><span class="sub" style="color:inherit;opacity:.8">自动关闭 AGH 缓存</span></button>
+  <!-- Hero Status & Pipeline -->
+  <section class="card hero" id="heroCard">
+    <div class="card-hd">
+      <span class="status-pill" id="heroPill">
+        <span class="pulse-dot"></span>
+        <span id="heroText">检测中...</span>
+      </span>
+      <span class="card-meta" id="heroMeta">本机过滤 · :5391</span>
     </div>
-  </div>
 
-  <div class="card">
-    <div class="row">
-      <button onclick="runCmd('/data/adb/agh/scripts/agh.sh restart', '已重启 AdGuardHome 并重新应用规则')">重启 AdGuardHome</button>
-      <button onclick="runCmd('/data/adb/agh/scripts/agh.sh apply', '已重新应用防火墙与协同配置')">立即修复规则</button>
+    <div class="pipeline" aria-label="DNS 解析链路">
+      <div class="pipe-node">
+        <span class="pipe-name">本机请求</span>
+        <span class="pipe-port">端口 :53</span>
+      </div>
+      <div class="pipe-arrow">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+      </div>
+      <div class="pipe-node is-acc" id="nodeAgh">
+        <span class="pipe-name">AGH 过滤</span>
+        <span class="pipe-port" id="pipeAghPort">:5391</span>
+      </div>
+      <div class="pipe-arrow">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+      </div>
+      <div class="pipe-node is-acc" id="nodeUp">
+        <span class="pipe-name" id="pipeUpName">Mihomo 分流</span>
+        <span class="pipe-port" id="pipeUpPort">:1053</span>
+      </div>
     </div>
-    <div style="height:8px"></div>
-    <button class="pri" onclick="openPanel()">打开 AdGuardHome 面板 (127.0.0.1:<span id="wport">3000</span>)</button>
-  </div>
 
-  <div id="toast"></div>
+    <div class="tgrid">
+      <div class="tcell">
+        <div class="tlabel"><span>AGH</span><span id="tAghPid">-</span></div>
+        <div class="tval" id="tAgh">-</div>
+      </div>
+      <div class="tcell">
+        <div class="tlabel"><span>Surfing</span><span id="tSurfPid">-</span></div>
+        <div class="tval" id="tSurf">-</div>
+      </div>
+      <div class="tcell">
+        <div class="tlabel"><span>WLAN IPv6</span><span id="tWv6Tag">-</span></div>
+        <div class="tval" id="tWv6">-</div>
+      </div>
+      <div class="tcell">
+        <div class="tlabel"><span>IMS 接口</span><span>VoLTE</span></div>
+        <div class="tval mono" id="tIms">-</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- IPv6 Policy -->
+  <section class="card">
+    <div class="card-hd">
+      <span class="card-title">IPv6 专项策略</span>
+      <span class="card-meta">单一归口接管</span>
+    </div>
+    <div class="radio-stack" id="v6Stack">
+      <button type="button" class="rcard" data-v="off" onclick="setV6('off')">
+        <span class="rcard-ico">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M12 20h.01"/></svg>
+        </span>
+        <span class="rcard-body">
+          <span class="rcard-top">
+            <span class="rcard-title">关闭 Wi-Fi RA</span>
+            <span class="rec-tag">推荐</span>
+          </span>
+          <span class="rcard-desc">丢弃 RA/DHCPv6 + 拦截非 IMS 出站 + 禁 AAAA</span>
+        </span>
+        <span class="rdot" aria-hidden="true"></span>
+      </button>
+
+      <button type="button" class="rcard" data-v="block" onclick="setV6('block')">
+        <span class="rcard-ico">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+        </span>
+        <span class="rcard-body">
+          <span class="rcard-top">
+            <span class="rcard-title">仅阻断出站</span>
+          </span>
+          <span class="rcard-desc">保留现有网卡地址，仅禁 AAAA 与非 IMS 出站</span>
+        </span>
+        <span class="rdot" aria-hidden="true"></span>
+      </button>
+
+      <button type="button" class="rcard" data-v="on" onclick="setV6('on')">
+        <span class="rcard-ico">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 1 0 18 14.5 14.5 0 0 1 0-18z"/></svg>
+        </span>
+        <span class="rcard-body">
+          <span class="rcard-top">
+            <span class="rcard-title">恢复原生双栈</span>
+          </span>
+          <span class="rcard-desc">撤回 IPv6 限制并允许 AAAA 解析</span>
+        </span>
+        <span class="rdot" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="callout">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+      <span>蜂窝网络建议在系统「移动网络 → APN → 上网 APN 协议」设为 <b>IPv4</b>（不影响 VoLTE/VoNR IMS），从基带源头断绝双栈更稳定。</span>
+    </div>
+  </section>
+
+  <!-- Mihomo DNS Mode -->
+  <section class="card">
+    <div class="card-hd">
+      <span class="card-title">Mihomo DNS 模式</span>
+      <span class="card-meta" id="dnsModeMeta">缓存联动</span>
+    </div>
+    <div class="seg" id="dnsSeg">
+      <button type="button" class="seg-btn" data-v="redir-host" onclick="setDns('redir-host')">
+        <span class="seg-dot"></span><span>redir-host</span>
+      </button>
+      <button type="button" class="seg-btn" data-v="fake-ip" onclick="setDns('fake-ip')">
+        <span>fake-ip</span>
+      </button>
+    </div>
+    <div class="mode-note" id="dnsModeNote">推荐：黑名单直连应用可拿真实 IPv4，AGH 保留短缓存 (30s–300s)。</div>
+  </section>
+
+  <!-- Controls & Logs -->
+  <section class="card">
+    <button type="button" class="btn-pri" onclick="openPanel()">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      <span>打开 AdGuardHome 面板 (<span id="wport">3000</span>)</span>
+    </button>
+
+    <div class="btn-row">
+      <button type="button" class="btn-sec" onclick="runCmd('/data/adb/agh/scripts/agh.sh apply', '已完成规则与协同校准')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>立即修复规则</span>
+      </button>
+      <button type="button" class="btn-sec" onclick="runCmd('/data/adb/agh/scripts/agh.sh restart', 'AdGuardHome 已重启')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        <span>重启 AGH</span>
+      </button>
+    </div>
+
+    <details class="log-box" id="logBox" ontoggle="if(this.open) loadLogs()">
+      <summary>
+        <span>最近运行日志 (agh.log)</span>
+        <svg class="log-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <pre class="log-pre" id="logPre">点击展开读取日志...</pre>
+    </details>
+  </section>
 </div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const CTL = "/data/adb/agh/scripts/agh.sh";
+const qs = new URLSearchParams(location.search);
 let webPort = "3000";
+let busy = false;
+let toastTimer = null;
+
+// Preview state when opened outside KernelSU/SukiSU
+const mockState = {
+  agh_running: "true",
+  agh_pid: "21271",
+  surfing_running: qs.get("state") === "fallback" ? "false" : "true",
+  surfing_pid: qs.get("state") === "fallback" ? "0" : "8691",
+  dns_route: qs.get("state") === "fallback" ? "agh->direct" : "agh->mihomo",
+  ipv6_mode: qs.get("v6") || "off",
+  dns_mode: qs.get("dns") || "redir-host",
+  dns_port: "5391",
+  web_port: "3000",
+  wlan0_global_v6: "0",
+  ims_ifaces: "rmnet_data2 rmnet_data3"
+};
+
+const isKsu = () => typeof ksu !== "undefined" && typeof ksu.exec === "function";
+
+function initDisplayParams() {
+  const scale = parseFloat(qs.get("scale"));
+  if (!Number.isNaN(scale) && scale > 0.7 && scale < 2.2) {
+    document.documentElement.style.fontSize = (16 * scale) + "px";
+  }
+  const qTheme = qs.get("theme");
+  const saved = localStorage.getItem("agh_theme");
+  const theme = qTheme || saved || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  applyTheme(theme, false);
+  if (!isKsu()) document.getElementById("previewBadge").style.display = "inline-block";
+}
+
+function applyTheme(theme, save) {
+  document.documentElement.setAttribute("data-theme", theme);
+  if (save) localStorage.setItem("agh_theme", theme);
+  const ico = document.getElementById("themeIco");
+  ico.innerHTML = theme === "light"
+    ? '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+    : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(cur === "dark" ? "light" : "dark", true);
+}
 
 function ksuExec(cmd) {
   return new Promise((resolve) => {
-    if (typeof ksu === "undefined" || typeof ksu.exec !== "function") {
-      resolve({ errno: 1, stdout: "", stderr: "请在 KernelSU / SukiSU 管理器内打开" });
+    if (!isKsu()) {
+      resolve(mockExec(cmd));
       return;
     }
     const cb = "cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
@@ -92,48 +930,179 @@ function ksuExec(cmd) {
       delete window[cb];
       resolve({ errno, stdout: stdout || "", stderr: stderr || "" });
     };
-    try { ksu.exec(cmd, "{}", cb); } catch (e) { delete window[cb]; resolve({ errno: 1, stdout: "", stderr: String(e) }); }
+    try {
+      ksu.exec(cmd, "{}", cb);
+    } catch (e) {
+      delete window[cb];
+      resolve({ errno: 1, stdout: "", stderr: String(e) });
+    }
   });
 }
 
-function toast(msg) { document.getElementById("toast").textContent = msg; }
+function mockExec(cmd) {
+  if (cmd.includes(" status")) {
+    const out = Object.entries(mockState).map(([k, v]) => `${k}=${v}`).join("\n");
+    return { errno: 0, stdout: out, stderr: "" };
+  }
+  if (cmd.includes(" ipv6 ")) {
+    mockState.ipv6_mode = cmd.split(" ipv6 ")[1].trim();
+    return { errno: 0, stdout: `ipv6_mode=${mockState.ipv6_mode}`, stderr: "" };
+  }
+  if (cmd.includes(" dnsmode ")) {
+    mockState.dns_mode = cmd.split(" dnsmode ")[1].trim();
+    return { errno: 0, stdout: `dns_mode=${mockState.dns_mode}`, stderr: "" };
+  }
+  if (cmd.includes("tail -n")) {
+    return {
+      errno: 0,
+      stdout: [
+        "2026-12-17 16:12:51 已自动修补 box.iptables (AGH_COOP_V4)",
+        "2026-12-17 16:12:51 已同步 Surfing config.yaml (V3 AGH-First, ipv6=false)",
+        "2026-12-17 16:48:13 AdGuardHome 启动成功 (DNS: 127.0.0.1:5391, WebUI: 127.0.0.1:3000)",
+        "2026-12-17 16:50:44 规则与协同自检通过"
+      ].join("\n"),
+      stderr: ""
+    };
+  }
+  return { errno: 0, stdout: "", stderr: "" };
+}
+
+function showToast(msg, type) {
+  const el = document.getElementById("toast");
+  clearTimeout(toastTimer);
+  el.className = "toast show" + (type ? " " + type : "");
+  el.textContent = msg;
+  if (type !== "busy") {
+    toastTimer = setTimeout(() => { el.classList.remove("show"); }, 2600);
+  }
+}
+
+function setBusy(state) {
+  busy = state;
+  document.querySelectorAll("button").forEach(b => { b.disabled = state; });
+}
+
+function render(kv) {
+  const aghOn = kv.agh_running === "true";
+  const surfOn = kv.surfing_running === "true";
+  const dport = kv.dns_port || "5391";
+  webPort = kv.web_port || "3000";
+
+  document.getElementById("wport").textContent = webPort;
+  document.getElementById("heroMeta").textContent = "本机 · :" + dport;
+  document.getElementById("pipeAghPort").textContent = ":" + dport;
+
+  const hero = document.getElementById("heroCard");
+  const heroText = document.getElementById("heroText");
+  const nodeAgh = document.getElementById("nodeAgh");
+  const nodeUp = document.getElementById("nodeUp");
+
+  hero.classList.remove("is-fallback", "is-down");
+  nodeAgh.className = "pipe-node " + (aghOn ? "is-acc" : "is-warn");
+
+  if (!aghOn) {
+    hero.classList.add("is-down");
+    heroText.textContent = "AdGuardHome 未运行";
+    nodeUp.className = "pipe-node";
+    document.getElementById("pipeUpName").textContent = surfOn ? "Surfing" : "系统 DNS";
+    document.getElementById("pipeUpPort").textContent = surfOn ? ":1053" : "直连";
+  } else if (surfOn) {
+    heroText.textContent = "AGH + Surfing 协同中";
+    nodeUp.className = "pipe-node is-acc";
+    document.getElementById("pipeUpName").textContent = "Mihomo 分流";
+    document.getElementById("pipeUpPort").textContent = ":1053";
+  } else {
+    hero.classList.add("is-fallback");
+    heroText.textContent = "AGH 独立兜底中";
+    nodeUp.className = "pipe-node is-warn";
+    document.getElementById("pipeUpName").textContent = "国内 DoH";
+    document.getElementById("pipeUpPort").textContent = "223.5.5.5";
+  }
+
+  document.getElementById("tAghPid").textContent = aghOn ? ("#" + (kv.agh_pid || "-")) : "离线";
+  document.getElementById("tAgh").innerHTML = aghOn
+    ? '<span class="t-ok">运行中</span> :' + dport
+    : '<span class="t-err">离线</span>';
+
+  document.getElementById("tSurfPid").textContent = surfOn ? ("#" + (kv.surfing_pid || "-")) : "已停用";
+  document.getElementById("tSurf").innerHTML = surfOn
+    ? '<span class="t-ok">协同中</span>'
+    : '<span class="t-warn">DoH 兜底</span>';
+
+  const wv6 = parseInt(kv.wlan0_global_v6 || "0", 10);
+  document.getElementById("tWv6Tag").textContent = wv6 === 0 ? "纯净" : "注意";
+  document.getElementById("tWv6").innerHTML = wv6 === 0
+    ? '<span class="t-ok">0 全局地址</span>'
+    : '<span class="t-warn">' + wv6 + ' 个全局地址</span>';
+
+  document.getElementById("tIms").textContent = kv.ims_ifaces || "none";
+
+  document.querySelectorAll("#v6Stack .rcard").forEach(b => b.classList.toggle("active", b.dataset.v === kv.ipv6_mode));
+  document.querySelectorAll("#dnsSeg .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.v === kv.dns_mode));
+
+  const isFake = kv.dns_mode === "fake-ip";
+  document.getElementById("dnsModeMeta").textContent = isFake ? "AGH 缓存已关" : "AGH 短缓存 30-300s";
+  document.getElementById("dnsModeNote").textContent = isFake
+    ? "已启用 fake-ip：198.18.0.0/16 极速映射，AGH 缓存自动关闭防过期冲突。"
+    : "推荐：黑名单直连应用可拿真实 IPv4，AGH 保留短缓存 (30s–300s)。";
+}
 
 async function refresh() {
+  const btn = document.getElementById("btnRefresh");
+  btn.classList.add("spin");
   const r = await ksuExec(CTL + " status");
-  if (r.errno !== 0) { toast(r.stderr || "读取状态失败"); return; }
+  btn.classList.remove("spin");
+  if (r.errno !== 0) {
+    showToast("读取状态失败: " + (r.stderr || r.stdout), "err");
+    return;
+  }
   const kv = {};
   r.stdout.trim().split(/\r?\n/).forEach(l => {
     const i = l.indexOf("=");
     if (i > 0) kv[l.slice(0, i)] = l.slice(i + 1);
   });
-  webPort = kv.web_port || "3000";
-  document.getElementById("wport").textContent = webPort;
-  document.getElementById("s_agh").innerHTML = kv.agh_running === "true"
-    ? '<span class="ok">运行中</span> (:' + (kv.dns_port || 5391) + ')'
-    : '<span class="warn">未运行</span>';
-  document.getElementById("s_route").innerHTML = kv.surfing_running === "true"
-    ? '<span class="ok">AGH → Mihomo</span>'
-    : '<span class="warn">AGH → 国内 DoH (兜底)</span>';
-  document.getElementById("s_wv6").textContent = (kv.wlan0_global_v6 || "0") + " 个全局地址";
-  document.getElementById("s_ims").textContent = kv.ims_ifaces || "none";
-  document.querySelectorAll("#v6Seg button").forEach(b => b.classList.toggle("active", b.dataset.v === kv.ipv6_mode));
-  document.querySelectorAll("#dnsSeg button").forEach(b => b.classList.toggle("active", b.dataset.v === kv.dns_mode));
+  render(kv);
 }
 
-async function setV6(m) { await runCmd(CTL + " ipv6 " + m, "IPv6 模式已切换为 " + m); }
-async function setDns(m) { await runCmd(CTL + " dnsmode " + m, "DNS 模式已切换为 " + m); }
+async function setV6(m) {
+  await runCmd(CTL + " ipv6 " + m, "IPv6 策略已切换为 " + m);
+}
+
+async function setDns(m) {
+  await runCmd(CTL + " dnsmode " + m, "DNS 模式已切换为 " + m);
+}
 
 async function runCmd(cmd, okMsg) {
-  toast("执行中...");
+  if (busy) return;
+  setBusy(true);
+  showToast("执行中，请稍候...", "busy");
   const r = await ksuExec(cmd);
-  toast(r.errno === 0 ? okMsg : ("失败: " + (r.stderr || r.stdout)));
+  setBusy(false);
+  if (r.errno === 0) {
+    showToast(okMsg, "ok");
+  } else {
+    showToast("失败: " + (r.stderr || r.stdout || ("exit " + r.errno)), "err");
+  }
   await refresh();
+  if (document.getElementById("logBox").open) await loadLogs();
+}
+
+async function loadLogs() {
+  const pre = document.getElementById("logPre");
+  pre.textContent = "读取日志中...";
+  const r = await ksuExec("tail -n 20 /data/adb/agh/agh.log 2>/dev/null");
+  pre.textContent = (r.stdout && r.stdout.trim()) ? r.stdout.trim() : "暂无日志";
 }
 
 function openPanel() {
+  if (!isKsu()) {
+    window.open("http://127.0.0.1:" + webPort, "_blank");
+    return;
+  }
   ksuExec('am start -a android.intent.action.VIEW -d "http://127.0.0.1:' + webPort + '"');
 }
 
+initDisplayParams();
 refresh();
 </script>
 </body>
