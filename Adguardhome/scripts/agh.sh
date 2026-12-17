@@ -17,11 +17,10 @@ SURF_IPT="/data/adb/box_bll/scripts/box.iptables"
 SURF_BOX_CFG="/data/adb/box_bll/scripts/box.config"
 
 load_cfg() {
-    dns_port=5391; web_port=3000; fallback_hijack=true; ipv6_mode=off; dns_mode=redir-host
+    dns_port=5391; web_port=3000; ipv6_mode=off; dns_mode=redir-host
     [ -r "$CFG" ] && . "$CFG"
     dns_port="${dns_port:-5391}"
     web_port="${web_port:-3000}"
-    fallback_hijack="${fallback_hijack:-true}"
     ipv6_mode="${ipv6_mode:-off}"
     dns_mode="${dns_mode:-redir-host}"
 }
@@ -53,17 +52,31 @@ clash_dns_port() {
 }
 
 lock_acquire() {
-    local i=0
-    while ! mkdir /dev/.agh_ctl.lock 2>/dev/null; do
+    local i=0 lockdir="/dev/.agh_ctl.lock" owner=""
+    while ! mkdir "$lockdir" 2>/dev/null; do
+        owner=""
+        [ -r "$lockdir/pid" ] && IFS= read -r owner < "$lockdir/pid" 2>/dev/null
+        if [ -n "$owner" ] && [ ! -d "/proc/$owner" ]; then
+            rm -rf "$lockdir" 2>/dev/null
+            continue
+        fi
+        if [ -z "$owner" ] && [ "$i" -ge 10 ]; then
+            rm -rf "$lockdir" 2>/dev/null
+            continue
+        fi
         i=$((i + 1))
-        [ "$i" -ge 30 ] && { rm -rf /dev/.agh_ctl.lock; mkdir /dev/.agh_ctl.lock 2>/dev/null || return 1; break; }
+        [ "$i" -ge 50 ] && return 1
         sleep 0.2
     done
+    printf '%s\n' "$$" > "$lockdir/pid" 2>/dev/null
     return 0
 }
 
 lock_release() {
-    rmdir /dev/.agh_ctl.lock 2>/dev/null || rm -rf /dev/.agh_ctl.lock 2>/dev/null
+    local lockdir="/dev/.agh_ctl.lock" owner=""
+    [ -r "$lockdir/pid" ] && IFS= read -r owner < "$lockdir/pid" 2>/dev/null
+    [ "$owner" = "$$" ] && rm -rf "$lockdir" 2>/dev/null
+    return 0
 }
 
 del_chain() {
@@ -92,10 +105,14 @@ sync_agh_yaml() {
     [ "$ipv6_mode" = "on" ] && aaaa="false"
     [ "$dns_mode" = "fake-ip" ] && cache_en="false"
 
-    awk -v cport="$cport" -v aaaa="$aaaa" -v cache_en="$cache_en" '
-    BEGIN { in_dns=0; skip=0 }
-    /^dns:[[:space:]]*$/ { in_dns=1; skip=0; print; next }
-    /^[A-Za-z0-9_-]+:/ { in_dns=0; skip=0 }
+    awk -v cport="$cport" -v dport="$dns_port" -v wport="$web_port" \
+        -v aaaa="$aaaa" -v cache_en="$cache_en" '
+    BEGIN { in_http=0; in_dns=0; skip=0 }
+    /^http:[[:space:]]*$/ { in_http=1; in_dns=0; skip=0; print; next }
+    /^dns:[[:space:]]*$/ { in_dns=1; in_http=0; skip=0; print; next }
+    /^[A-Za-z0-9_-]+:/ { in_http=0; in_dns=0; skip=0 }
+    in_http && /^  address:/ { print "  address: 127.0.0.1:" wport; next }
+    in_dns && /^  port:/ { print "  port: " dport; next }
     in_dns && /^  upstream_dns:/ {
         print "  upstream_dns:"
         print "    - 127.0.0.1:" cport
@@ -117,25 +134,32 @@ sync_agh_yaml() {
     in_dns && /^  cache_ttl_max:/ { print "  cache_ttl_max: 300"; next }
     in_dns && /^  cache_optimistic:/ { print "  cache_optimistic: false"; next }
     { print }
-    ' "$YAML" > "$tmp_yaml"
+    ' "$YAML" > "$tmp_yaml" || { rm -f "$tmp_yaml"; return 1; }
 
-    if [ -s "$tmp_yaml" ] && ! cmp -s "$YAML" "$tmp_yaml" 2>/dev/null; then
-        mv -f "$tmp_yaml" "$YAML"
+    if [ ! -s "$tmp_yaml" ]; then
+        rm -f "$tmp_yaml"
+        return 1
+    fi
+    if ! cmp -s "$YAML" "$tmp_yaml" 2>/dev/null; then
+        mv -f "$tmp_yaml" "$YAML" || { rm -f "$tmp_yaml"; return 1; }
         chown root:9000 "$YAML" 2>/dev/null
         chmod 0600 "$YAML" 2>/dev/null
         if [ "$1" != "no_restart" ] && [ -n "$(agh_pid || true)" ]; then
             kill_agh_proc
-            start_agh no_sync
+            start_agh no_sync || return 1
         fi
     else
         rm -f "$tmp_yaml"
     fi
+    return 0
 }
 
 start_agh() {
     load_cfg
     [ -f "$DISABLE_FILE" ] && return 0
-    [ "$1" != "no_sync" ] && sync_agh_yaml no_restart
+    if [ "$1" != "no_sync" ]; then
+        sync_agh_yaml no_restart || return 1
+    fi
     [ -n "$(agh_pid || true)" ] && return 0
     [ -f "$CRASH_LOG" ] && [ "$(wc -c < "$CRASH_LOG" 2>/dev/null || echo 0)" -ge 262144 ] && : > "$CRASH_LOG"
     export SSL_CERT_DIR="/system/etc/security/cacerts/"
@@ -150,9 +174,26 @@ start_agh() {
     [ "$(settings get global private_dns_mode 2>/dev/null)" != "off" ] && settings put global private_dns_mode off 2>/dev/null
     if [ -n "$(agh_pid || true)" ]; then
         log_msg "AdGuardHome 启动成功 (DNS: 127.0.0.1:$dns_port, WebUI: 127.0.0.1:$web_port)"
+        return 0
     else
         log_msg "AdGuardHome 启动失败"
+        return 1
     fi
+}
+
+stop_service() {
+    local p c
+    for p in /proc/[0-9]*; do
+        [ "$p" = "/proc/$$" ] && continue
+        [ -r "$p/cmdline" ] || continue
+        c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+        case "$c" in "$BIN"*) kill "${p#/proc/}" 2>/dev/null ;; esac
+    done
+    del_chain iptables nat OUTPUT ADGUARD
+    del_chain iptables filter OUTPUT ADGUARD_PROTECT
+    del_chain ip6tables filter INPUT AGH_V6_IN
+    del_chain ip6tables filter OUTPUT AGH_V6_OUT
+    del_chain ip6tables filter OUTPUT ADGUARD6
 }
 
 stop_agh() {
@@ -161,15 +202,9 @@ stop_agh() {
         [ "$p" = "/proc/$$" ] && continue
         [ -r "$p/cmdline" ] || continue
         c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
-        case "$c" in
-            "$BIN"*|*inotifyd*"$SELF"*|*"$SELF watch"*) kill "${p#/proc/}" 2>/dev/null ;;
-        esac
+        case "$c" in *inotifyd*"$SELF"*|*"$SELF watch"*) kill "${p#/proc/}" 2>/dev/null ;; esac
     done
-    del_chain iptables nat OUTPUT ADGUARD
-    del_chain iptables filter OUTPUT ADGUARD_PROTECT
-    del_chain ip6tables filter INPUT AGH_V6_IN
-    del_chain ip6tables filter OUTPUT AGH_V6_OUT
-    del_chain ip6tables filter OUTPUT ADGUARD6
+    stop_service
 }
 
 sync_ipv6_rules() {
@@ -205,12 +240,11 @@ sync_ipv6_rules() {
         ip6tables -w 2 -t filter -N AGH_V6_IN 2>/dev/null
         if ! ip6tables -w 2 -t filter -C AGH_V6_IN -i wlan+ -p ipv6-icmp -m icmp6 --icmpv6-type 134 -j DROP 2>/dev/null; then
             ip6tables -w 2 -t filter -F AGH_V6_IN
-            ip6tables -w 2 -t filter -A AGH_V6_IN -i wlan+ -p ipv6-icmp -m icmp6 --icmpv6-type 134 -j DROP
-            ip6tables -w 2 -t filter -A AGH_V6_IN -i wlan+ -p udp --dport 546 -j DROP
+            ip6tables -w 2 -t filter -A AGH_V6_IN -i wlan+ -p ipv6-icmp -m icmp6 --icmpv6-type 134 -j DROP || return 1
+            ip6tables -w 2 -t filter -A AGH_V6_IN -i wlan+ -p udp --dport 546 -j DROP || return 1
         fi
-        ip6tables -w 2 -t filter -C INPUT -j AGH_V6_IN 2>/dev/null || ip6tables -w 2 -t filter -I INPUT 1 -j AGH_V6_IN
+        ip6tables -w 2 -t filter -C INPUT -j AGH_V6_IN 2>/dev/null || ip6tables -w 2 -t filter -I INPUT 1 -j AGH_V6_IN || return 1
 
-        # 只冲刷 Wi-Fi 残留的全局 IPv6（不动 sysctl/fe80，不碰 rmnet）
         local d name
         for d in /proc/sys/net/ipv6/conf/*; do
             name="${d##*/}"
@@ -223,7 +257,6 @@ sync_ipv6_rules() {
         del_chain ip6tables filter INPUT AGH_V6_IN
     fi
 
-    # 单一出站防护链 AGH_V6_OUT：放行 lo / fe80 / ICMPv6 / AGH / Mihomo / VoLTE IMS，阻断其余非 IMS IPv6
     local ims_uid="" ims_ifaces="" iface_path iface sig prev_sig=""
     [ -r /data/system/packages.list ] && ims_uid=$(awk '$1=="org.codeaurora.ims"{print $2; exit}' /data/system/packages.list 2>/dev/null)
     for iface_path in /sys/class/net/rmnet_data*; do
@@ -257,7 +290,8 @@ sync_ipv6_rules() {
         ip6tables -w 2 -t filter -A AGH_V6_OUT -p udp -j REJECT --reject-with icmp6-adm-prohibited
         printf '%s' "$sig" > /dev/.agh_v6_sig
     fi
-    ip6tables -w 2 -t filter -C OUTPUT -j AGH_V6_OUT 2>/dev/null || ip6tables -w 2 -t filter -I OUTPUT 1 -j AGH_V6_OUT
+    ip6tables -w 2 -t filter -C OUTPUT -j AGH_V6_OUT 2>/dev/null || ip6tables -w 2 -t filter -I OUTPUT 1 -j AGH_V6_OUT || return 1
+    return 0
 }
 
 ensure_gid9000_bypass() {
@@ -270,7 +304,6 @@ ensure_gid9000_bypass() {
 
 sync_v4_rules() {
     load_cfg
-    # 防 DoT 853 绕过
     iptables -w 2 -t filter -N ADGUARD_PROTECT 2>/dev/null
     if ! iptables -w 2 -t filter -C ADGUARD_PROTECT -p tcp --dport 853 -j REJECT 2>/dev/null; then
         iptables -w 2 -t filter -F ADGUARD_PROTECT
@@ -279,21 +312,20 @@ sync_v4_rules() {
         iptables -w 2 -t filter -A ADGUARD_PROTECT -p tcp --dport 853 -j REJECT
         iptables -w 2 -t filter -A ADGUARD_PROTECT -p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable
     fi
-    iptables -w 2 -t filter -C OUTPUT -j ADGUARD_PROTECT 2>/dev/null || iptables -w 2 -t filter -A OUTPUT -j ADGUARD_PROTECT
+    iptables -w 2 -t filter -C OUTPUT -j ADGUARD_PROTECT 2>/dev/null || iptables -w 2 -t filter -A OUTPUT -j ADGUARD_PROTECT || return 1
 
-    # V3 AGH 在前：AGH 在线则永远抢占 nat OUTPUT 首位 -> :5391；离线则撤出让渡
     if [ -n "$(agh_pid || true)" ]; then
         iptables -w 2 -t nat -N ADGUARD 2>/dev/null
         if ! iptables -w 2 -t nat -C ADGUARD -p udp --dport 53 -j REDIRECT --to-ports "$dns_port" 2>/dev/null; then
             iptables -w 2 -t nat -F ADGUARD
             iptables -w 2 -t nat -A ADGUARD -m owner --uid-owner 0 --gid-owner 9000 -j RETURN
             iptables -w 2 -t nat -A ADGUARD -m owner --uid-owner 0 --gid-owner 3005 -j RETURN
-            iptables -w 2 -t nat -A ADGUARD -p udp --dport 53 -j REDIRECT --to-ports "$dns_port"
-            iptables -w 2 -t nat -A ADGUARD -p tcp --dport 53 -j REDIRECT --to-ports "$dns_port"
+            iptables -w 2 -t nat -A ADGUARD -p udp --dport 53 -j REDIRECT --to-ports "$dns_port" || return 1
+            iptables -w 2 -t nat -A ADGUARD -p tcp --dport 53 -j REDIRECT --to-ports "$dns_port" || return 1
         fi
         if [ "$(iptables -w 2 -t nat -S OUTPUT 2>/dev/null | sed -n '2p')" != "-A OUTPUT -j ADGUARD" ]; then
             while iptables -w 2 -t nat -D OUTPUT -j ADGUARD 2>/dev/null; do :; done
-            iptables -w 2 -t nat -I OUTPUT 1 -j ADGUARD
+            iptables -w 2 -t nat -I OUTPUT 1 -j ADGUARD || return 1
         fi
     else
         while iptables -w 2 -t nat -D OUTPUT -j ADGUARD 2>/dev/null; do :; done
@@ -314,10 +346,12 @@ sync_v4_rules() {
                 iptables -w 2 -t nat -A CLASH_DNS_EXTERNAL -p tcp --dport 53 -j REDIRECT --to-ports "$cport" 2>/dev/null
         }
     fi
+    return 0
 }
 
 patch_surfing() {
     load_cfg
+    local rc=0
     # 1. 修补 box.iptables（AGH_COOP_V4：防回环 + TCP 53 + 将 Surfing 自身 IPv6 管控置空，由 AGH 统一接管）
     if [ -f "$SURF_IPT" ] && ! grep -q "AGH_COOP_V4" "$SURF_IPT" 2>/dev/null; then
         local tmp_ipt="/data/local/tmp/agh_ipt.$$" has_tmp=0
@@ -361,13 +395,15 @@ patch_surfing() {
         }' "$SURF_IPT" > "$tmp_ipt"
         if grep -q "AGH_COOP_V4" "$tmp_ipt" && /system/bin/sh -n "$tmp_ipt" >/dev/null 2>&1; then
             mkdir -p "$AGH_DIR/backup"
-            grep -q "AGH_COOP_V" "$SURF_IPT" 2>/dev/null || cp -af "$SURF_IPT" "$AGH_DIR/backup/box.iptables.pre_patch" 2>/dev/null
+            [ -f "$AGH_DIR/backup/box.iptables.pre_patch" ] || grep -q "AGH_COOP_V" "$SURF_IPT" 2>/dev/null || \
+                cp -af "$SURF_IPT" "$AGH_DIR/backup/box.iptables.pre_patch" 2>/dev/null
             mv -f "$tmp_ipt" "$SURF_IPT"
             chown root:net_admin "$SURF_IPT" 2>/dev/null; chmod 711 "$SURF_IPT" 2>/dev/null
             log_msg "已自动修补 box.iptables (AGH_COOP_V4)"
         else
             rm -f "$tmp_ipt"
-            log_msg "box.iptables 修补校验失败，已跳过"
+            log_msg "box.iptables 修补校验失败"
+            rc=1
         fi
     fi
 
@@ -376,77 +412,53 @@ patch_surfing() {
         local want_bcfg="disable"
         [ "$ipv6_mode" = "on" ] && want_bcfg="enable"
         if grep -q "^ipv6=" "$SURF_BOX_CFG" && ! grep -q "^ipv6=\"$want_bcfg\"" "$SURF_BOX_CFG"; then
-            sed -i "s/^ipv6=.*/ipv6=\"$want_bcfg\"/" "$SURF_BOX_CFG"
+            sed -i "s/^ipv6=.*/ipv6=\"$want_bcfg\"/" "$SURF_BOX_CFG" || rc=1
         fi
     fi
 
-    # 3. 修补 config.yaml（清理 V2 的 127.0.0.1:5391 与 AGH_*.mrs，同步 ipv6 / enhanced-mode）
-    [ -f "$SURF_CFG" ] || return 0
+    # 3. 就地非破坏性修补 config.yaml（仅修改 ipv6/enhanced-mode 与清理旧版 V2 残留，保留用户自定义字段）
+    [ -f "$SURF_CFG" ] || return "$rc"
     local v6_bool="false" need_cfg=0
     [ "$ipv6_mode" = "on" ] && v6_bool="true"
     grep -q "127.0.0.1:${dns_port}" "$SURF_CFG" 2>/dev/null && need_cfg=1
-    grep -q "AGH_Ads_域" "$SURF_CFG" 2>/dev/null && need_cfg=1
+    grep -qE "AGH_Ads_域|AGH_White_域" "$SURF_CFG" 2>/dev/null && need_cfg=1
     grep -q "^ipv6:[[:space:]]*${v6_bool}[[:space:]]*$" "$SURF_CFG" 2>/dev/null || need_cfg=1
     grep -q "^  ipv6:[[:space:]]*${v6_bool}[[:space:]]*$" "$SURF_CFG" 2>/dev/null || need_cfg=1
     grep -q "^  enhanced-mode:[[:space:]]*${dns_mode}[[:space:]]*$" "$SURF_CFG" 2>/dev/null || need_cfg=1
-    [ "$need_cfg" -eq 0 ] && return 0
+    [ "$need_cfg" -eq 0 ] && return "$rc"
 
-    local tmp_cfg="/data/local/tmp/agh_cfg.$$.yaml" cport has_noads=0 has_bili=0 has_dy=0 has_xhs=0
-    cport=$(clash_dns_port)
-    grep -q "^[[:space:]]*No-ads-all_域:" "$SURF_CFG" 2>/dev/null && has_noads=1
-    grep -q "^[[:space:]]*BiliBili_域:" "$SURF_CFG" 2>/dev/null && has_bili=1
-    grep -q "^[[:space:]]*DouYin_域:" "$SURF_CFG" 2>/dev/null && has_dy=1
-    grep -q "^[[:space:]]*XiaoHongShu_域:" "$SURF_CFG" 2>/dev/null && has_xhs=1
-
-    awk -v v6="$v6_bool" -v dmode="$dns_mode" -v cport="$cport" \
-        -v noads="$has_noads" -v bili="$has_bili" -v dy="$has_dy" -v xhs="$has_xhs" '
-    BEGIN { in_dns=0; in_rp=0; skip_agh_rp=0; in_rules=0 }
-    /^ipv6:/ { print "ipv6: " v6; next }
-    /^dns:[[:space:]]*$/ {
-        in_dns=1; in_rp=0; in_rules=0; skip_agh_rp=0
+    local tmp_cfg="/data/local/tmp/agh_cfg.$$.yaml"
+    awk -v v6="$v6_bool" -v dmode="$dns_mode" -v dport="$dns_port" '
+    BEGIN {
+        in_dns=0; in_psn=0; in_dn=0; in_rp=0; skip_agh_rp=0; in_rules=0
         dom="[https://223.5.5.5:443/dns-query#🌐 本机·本地直连&h3=false, https://1.12.12.12:443/dns-query#🌐 本机·本地直连&h3=false]"
-        print "dns:"
-        print "  enable: true"
-        print "  ipv6: " v6
-        print "  use-system-hosts: false"
-        print "  listen: 0.0.0.0:" cport
-        print "  fake-ip-range: 198.18.0.0/16"
-        print "  enhanced-mode: " dmode
-        print "  fake-ip-filter:"
-        print "    - \"RULE-SET:CN_域\""
-        print "    - \"RULE-SET:Private_域\""
-        print "    - \"RULE-SET:GoogleFCM_域\""
-        print "    - \"RULE-SET:自定义规则\""
-        if (noads) print "    - \"RULE-SET:No-ads-all_域\""
-        print "    - \"+.msftconnecttest.com\""
-        print "    - \"+.msftncsi.com\""
-        print "    - \"+.lan\""
-        print "    - \"+.local\""
-        print "    - \"localhost.ptlogin2.qq.com\""
-        print "    - \"+.ntp.org\""
-        print "  proxy-server-nameserver:"
-        print "    - https://223.5.5.5:443/dns-query#🌐 本机·本地直连&h3=false"
-        print "    - https://1.12.12.12:443/dns-query#🌐 本机·本地直连&h3=false"
-        print "  nameserver-policy:"
-        if (noads) print "    \"RULE-SET:No-ads-all_域\": rcode://name_error"
-        print "    \"RULE-SET:自定义规则\": " dom
-        print "    \"RULE-SET:CN_域\": " dom
-        print "    \"RULE-SET:Private_域\": " dom
-        if (bili) print "    \"RULE-SET:BiliBili_域\": " dom
-        if (dy) print "    \"RULE-SET:DouYin_域\": " dom
-        if (xhs) print "    \"RULE-SET:XiaoHongShu_域\": " dom
-        print "    \"RULE-SET:Microsoft_域\": " dom
-        print "    \"RULE-SET:Apple_域\": " dom
-        print "  nameserver:"
-        print "    - https://8.8.8.8:443/dns-query#DNS连接&h3=false"
-        print "    - https://94.140.14.140:443/dns-query#DNS连接&h3=false"
-        print "    - https://1.1.1.1:443/dns-query#DNS连接&h3=false"
-        print "  direct-nameserver:"
-        print "    - https://223.5.5.5:443/dns-query#🌐 本机·本地直连&h3=false"
-        print "    - https://1.12.12.12:443/dns-query#🌐 本机·本地直连&h3=false"
-        next
+        local_ip="127.0.0.1:" dport
+        local_pat="127\\.0\\.0\\.1:" dport
     }
-    in_dns { if ($0 ~ /^[A-Za-z0-9_-]+:/) in_dns=0; else next }
+    /^ipv6:/ { print "ipv6: " v6; next }
+    /^dns:[[:space:]]*$/ { in_dns=1; in_psn=0; in_dn=0; in_rp=0; in_rules=0; print; next }
+    in_dns {
+        if ($0 ~ /^[A-Za-z0-9_-]+:/) { in_dns=0; in_psn=0; in_dn=0 }
+        else {
+            if ($0 ~ /^  [A-Za-z0-9_-]+:/) { in_psn=0; in_dn=0 }
+            if ($0 ~ /^  proxy-server-nameserver:/) in_psn=1
+            if ($0 ~ /^  direct-nameserver:/) in_dn=1
+            if ($0 ~ /^  ipv6:/) { print "  ipv6: " v6; next }
+            if ($0 ~ /^  enhanced-mode:/) { print "  enhanced-mode: " dmode; next }
+            if ($0 ~ /RULE-SET:AGH_(Ads|White)_域/) next
+            if (in_psn && $0 ~ local_pat) next
+            if (in_dn && $0 ~ ("^[[:space:]]*-[[:space:]]*" local_pat "[[:space:]]*$")) {
+                print "    - https://223.5.5.5:443/dns-query#🌐 本机·本地直连&h3=false"
+                print "    - https://1.12.12.12:443/dns-query#🌐 本机·本地直连&h3=false"
+                next
+            }
+            if ((idx = index($0, "[" local_ip "]")) > 0) {
+                print substr($0, 1, idx - 1) dom substr($0, idx + length(local_ip) + 2)
+                next
+            }
+            print; next
+        }
+    }
     /^rule-providers:[[:space:]]*$/ { in_rp=1; in_rules=0; skip_agh_rp=0; print; next }
     in_rp {
         if ($0 ~ /^[A-Za-z0-9_-]+:/) { in_rp=0; skip_agh_rp=0 }
@@ -461,31 +473,44 @@ patch_surfing() {
         if ($0 ~ /^[A-Za-z0-9_-]+:/) in_rules=0
         else if ($0 ~ /RULE-SET,AGH_(White|Ads)_域,/) next
     }
-    { print }' "$SURF_CFG" > "$tmp_cfg"
+    { print }' "$SURF_CFG" > "$tmp_cfg" || { rm -f "$tmp_cfg"; return 1; }
 
     if "$CLASH_BIN" -t -f "$tmp_cfg" -d "$CLASH_DIR" >/dev/null 2>&1; then
         mkdir -p "$AGH_DIR/backup"
-        cp -af "$SURF_CFG" "$AGH_DIR/backup/config.yaml.pre_patch" 2>/dev/null
+        [ -f "$AGH_DIR/backup/config.yaml.pre_patch" ] || cp -af "$SURF_CFG" "$AGH_DIR/backup/config.yaml.pre_patch" 2>/dev/null
         mv -f "$tmp_cfg" "$SURF_CFG"
         chown root:net_admin "$SURF_CFG" 2>/dev/null; chmod 644 "$SURF_CFG" 2>/dev/null
         log_msg "已同步 Surfing config.yaml (V3 AGH-First, ipv6=$v6_bool, dns_mode=$dns_mode)"
         if clash_running && command -v curl >/dev/null 2>&1; then
-            curl -sf -X PUT "http://127.0.0.1:9090/configs?force=true" -d "{\"path\":\"$SURF_CFG\"}" >/dev/null 2>&1 || true
+            if ! curl --max-time 5 -sf -X PUT "http://127.0.0.1:9090/configs?force=true" -d "{\"path\":\"$SURF_CFG\"}" >/dev/null 2>&1; then
+                log_msg "Surfing config.yaml 控制器热重载失败"
+                return 1
+            fi
         fi
     else
         rm -f "$tmp_cfg"
-        log_msg "Surfing config.yaml 校验失败，已跳过"
+        log_msg "Surfing config.yaml 校验失败"
+        return 1
     fi
+    return "$rc"
+}
+
+apply_all_locked() {
+    local rc=0
+    patch_surfing || rc=1
+    sync_agh_yaml || rc=1
+    sync_ipv6_rules || rc=1
+    sync_v4_rules || rc=1
+    return "$rc"
 }
 
 apply_all() {
-    [ -f "$DISABLE_FILE" ] && { stop_agh; return 0; }
+    [ -f "$DISABLE_FILE" ] && { stop_service; return 0; }
     lock_acquire || return 1
-    patch_surfing
-    sync_agh_yaml
-    sync_ipv6_rules
-    sync_v4_rules
+    apply_all_locked
+    local rc=$?
     lock_release
+    return "$rc"
 }
 
 set_prop() {
@@ -498,34 +523,34 @@ set_prop() {
 }
 
 set_ipv6_mode() {
-    local mode="$1"
+    local mode="$1" rc=0
     case "$mode" in
         off|block|on) ;;
         status|"") load_cfg; echo "ipv6_mode=$ipv6_mode"; return 0 ;;
         *) echo "Usage: $0 ipv6 [off|block|on|status]"; return 1 ;;
     esac
     lock_acquire || return 1
-    set_prop "ipv6_mode" "$mode"
-    sync_agh_yaml
+    set_prop "ipv6_mode" "$mode" && apply_all_locked || rc=1
     lock_release
-    apply_all
+    [ "$rc" -eq 0 ] || { echo "切换 IPv6 模式失败 ($mode)" >&2; return "$rc"; }
     log_msg "IPv6 模式已切换为: $mode"
     echo "ipv6_mode=$mode"
+    return 0
 }
 
 set_dns_mode() {
-    local mode="$1"
+    local mode="$1" rc=0
     case "$mode" in
         redir-host|fake-ip) ;;
         status|"") load_cfg; echo "dns_mode=$dns_mode"; return 0 ;;
         *) echo "Usage: $0 dnsmode [redir-host|fake-ip|status]"; return 1 ;;
     esac
     lock_acquire || return 1
-    set_prop "dns_mode" "$mode"
-    sync_agh_yaml
+    set_prop "dns_mode" "$mode" && apply_all_locked || rc=1
     lock_release
-    apply_all
+    [ "$rc" -eq 0 ] || { echo "切换 DNS 模式失败 ($mode)" >&2; return "$rc"; }
     echo "dns_mode=$mode"
+    return 0
 }
 
 print_status() {
@@ -555,33 +580,65 @@ ims_ifaces=${ims:-none}
 EOF
 }
 
+ensure_inotifyd() {
+    local p c has=0 targets=""
+    for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
+        c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+        case "$c" in *inotifyd*"$SELF"*) has=1; break ;; esac
+    done
+    [ "$has" -eq 1 ] && return 0
+    [ -e /data/misc/net/rt_tables ] && targets="$targets /data/misc/net/rt_tables:w"
+    [ -d /data/adb/box_bll/run ] && targets="$targets /data/adb/box_bll/run:dnm"
+    [ -d /data/adb/box_bll/scripts ] && targets="$targets /data/adb/box_bll/scripts:wnm"
+    [ -d "$CLASH_DIR" ] && targets="$targets $CLASH_DIR:wnm"
+    if [ -n "$targets" ]; then
+        /system/bin/inotifyd "$SELF" $targets </dev/null >/dev/null 2>&1 &
+    fi
+}
+
 watch_loop() {
-    local p c targets=""
+    local p c
     for p in /proc/[0-9]*; do
         [ "$p" = "/proc/$$" ] && continue
         [ -r "$p/cmdline" ] || continue
         c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
-        case "$c" in *"$SELF watch"*) exit 0 ;; *inotifyd*"$SELF"*) kill "${p#/proc/}" 2>/dev/null ;; esac
+        case "$c" in *"$SELF watch"*) exit 0 ;; esac
     done
 
-    [ -e /data/misc/net/rt_tables ] && targets="$targets /data/misc/net/rt_tables:w"
-    [ -d /data/adb/box_bll/run ] && targets="$targets /data/adb/box_bll/run:dn"
-    [ -d /data/adb/box_bll/scripts ] && targets="$targets /data/adb/box_bll/scripts:wn"
-    [ -d "$CLASH_DIR" ] && targets="$targets $CLASH_DIR:wn"
-    [ -n "$targets" ] && /system/bin/inotifyd "$SELF" $targets </dev/null >/dev/null 2>&1 &
-
+    ensure_inotifyd
     while true; do
-        [ -f "$DISABLE_FILE" ] && { stop_agh; sleep 10; continue; }
-        [ -z "$(agh_pid || true)" ] && start_agh
+        if [ -f "$DISABLE_FILE" ]; then
+            lock_acquire && { stop_service; lock_release; }
+            sleep 10
+            continue
+        fi
+        ensure_inotifyd
+        if [ -z "$(agh_pid || true)" ]; then
+            lock_acquire && { start_agh; lock_release; }
+        fi
         apply_all
         sleep 60
     done
 }
 
 case "$1" in
-    start) start_agh ;;
-    stop) stop_agh ;;
-    restart) kill_agh_proc; start_agh; apply_all ;;
+    start)
+        lock_acquire || exit 1
+        start_agh
+        rc=$?; lock_release; exit "$rc"
+        ;;
+    stop)
+        lock_acquire || exit 1
+        stop_agh
+        rc=$?; lock_release; exit "$rc"
+        ;;
+    restart)
+        lock_acquire || exit 1
+        stop_service
+        start_agh && apply_all_locked
+        rc=$?; lock_release; exit "$rc"
+        ;;
     apply) apply_all ;;
     ipv6) set_ipv6_mode "$2" ;;
     dnsmode) set_dns_mode "$2" ;;
