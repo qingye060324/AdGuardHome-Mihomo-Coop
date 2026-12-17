@@ -154,6 +154,20 @@ sync_agh_yaml() {
     return 0
 }
 
+ensure_private_dns_off() {
+    [ -f /dev/.agh_pdns_off ] && return 0
+    [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ] || return 0
+    local cur
+    cur=$(settings get global private_dns_mode 2>/dev/null)
+    [ -n "$cur" ] || return 0
+    if [ "$cur" != "off" ]; then
+        settings put global private_dns_mode off 2>/dev/null
+        cur=$(settings get global private_dns_mode 2>/dev/null)
+    fi
+    [ "$cur" = "off" ] && : > /dev/.agh_pdns_off 2>/dev/null
+    return 0
+}
+
 start_agh() {
     load_cfg
     [ -f "$DISABLE_FILE" ] && return 0
@@ -171,7 +185,7 @@ start_agh() {
         busybox setuidgid 0:9000 "$BIN" -c "$YAML" -w "$AGH_DIR/bin" --no-check-update --crash-log "$CRASH_LOG" --logfile discard </dev/null >/dev/null 2>&1 &
     fi
     sleep 1
-    [ "$(settings get global private_dns_mode 2>/dev/null)" != "off" ] && settings put global private_dns_mode off 2>/dev/null
+    ensure_private_dns_off
     if [ -n "$(agh_pid || true)" ]; then
         log_msg "AdGuardHome 启动成功 (DNS: 127.0.0.1:$dns_port, WebUI: 127.0.0.1:$web_port)"
         return 0
@@ -304,6 +318,7 @@ ensure_gid9000_bypass() {
 
 sync_v4_rules() {
     load_cfg
+    ensure_private_dns_off
     iptables -w 2 -t filter -N ADGUARD_PROTECT 2>/dev/null
     if ! iptables -w 2 -t filter -C ADGUARD_PROTECT -p tcp --dport 853 -j REJECT 2>/dev/null; then
         iptables -w 2 -t filter -F ADGUARD_PROTECT
@@ -495,10 +510,49 @@ patch_surfing() {
     return "$rc"
 }
 
+sync_surfing_rules() {
+    [ -x "$SURF_IPT" ] || return 0
+    clash_running || return 0
+    [ -f "/data/adb/modules/Surfing/disable" ] && return 0
+    [ -f "/data/adb/box_bll/manual" ] && return 0
+    [ -f "/dev/.surfing/iptables_disabled" ] && return 0
+    [ -f "/dev/.surfing/wifi_bypassed" ] && return 0
+
+    local phase="" gate="" now last=0 rc=0
+    [ -r "/dev/.surfing/iptables.phase" ] && IFS= read -r phase < /dev/.surfing/iptables.phase
+    [ -r "/dev/.surfing/iptables.gate" ] && IFS= read -r gate < /dev/.surfing/iptables.gate
+    case "$phase:$gate" in
+        ready:arm|failed:*) ;;
+        *) return 0 ;;
+    esac
+
+    "$SURF_IPT" check >/dev/null 2>&1 && return 0
+
+    now=$(date +%s 2>/dev/null || echo 0)
+    [ -r "/dev/.agh_surf_heal_ts" ] && IFS= read -r last < /dev/.agh_surf_heal_ts
+    last="${last:-0}"
+    [ $((now - last)) -lt 15 ] && return 0
+    printf '%s\n' "$now" > /dev/.agh_surf_heal_ts 2>/dev/null
+
+    log_msg "检测到 Surfing 转发规则丢失，正在自动重建..."
+    "$SURF_IPT" enable >> /data/adb/box_bll/run/run.log 2>> /data/adb/box_bll/run/run_error.log
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        log_msg "Surfing 转发规则已自动重建"
+        return 0
+    elif [ "$rc" -eq 75 ]; then
+        return 0
+    else
+        log_msg "Surfing 转发规则自动重建失败 (rc=$rc)"
+        return 1
+    fi
+}
+
 apply_all_locked() {
     local rc=0
     patch_surfing || rc=1
     sync_agh_yaml || rc=1
+    sync_surfing_rules || rc=1
     sync_ipv6_rules || rc=1
     sync_v4_rules || rc=1
     return "$rc"
@@ -588,7 +642,7 @@ ensure_inotifyd() {
         case "$c" in *inotifyd*"$SELF"*) has=1; break ;; esac
     done
     [ "$has" -eq 1 ] && return 0
-    [ -e /data/misc/net/rt_tables ] && targets="$targets /data/misc/net/rt_tables:w"
+    [ -d /data/misc/net ] && targets="$targets /data/misc/net:wnm"
     [ -d /data/adb/box_bll/run ] && targets="$targets /data/adb/box_bll/run:dnm"
     [ -d /data/adb/box_bll/scripts ] && targets="$targets /data/adb/box_bll/scripts:wnm"
     [ -d "$CLASH_DIR" ] && targets="$targets $CLASH_DIR:wnm"
@@ -646,8 +700,19 @@ case "$1" in
     watch) watch_loop ;;
     *[wdncmyae0DM]*)
         case "$2:$3" in
-            */run:clash.pid) sleep 1; apply_all ;;
-            *rt_tables:|*/scripts:box.iptables|*/clash:config.yaml) sleep 0.5; apply_all ;;
+            */run:clash.pid)
+                w=0
+                sleep 1
+                while [ "$(cat /dev/.surfing/iptables.phase 2>/dev/null)" = "building" ] && [ "$w" -lt 10 ]; do
+                    sleep 0.5
+                    w=$((w + 1))
+                done
+                apply_all
+                ;;
+            */net:rt_tables|*rt_tables:|*/scripts:box.iptables|*/clash:config.yaml)
+                sleep 0.5
+                apply_all
+                ;;
         esac
         ;;
     *) echo "Usage: $0 {start|stop|restart|apply|ipv6 [off|block|on|status]|dnsmode [redir-host|fake-ip|status]|status|watch}"; exit 1 ;;
